@@ -33,27 +33,32 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (req.mode === 'navigate' || url.pathname.endsWith('/index.html') || url.pathname.endsWith('/')) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          return res;
-        })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
-    );
-    return;
-  }
+  const isNav = req.mode === 'navigate' || url.pathname.endsWith('/index.html') || url.pathname.endsWith('/');
 
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-        return res;
-      });
-    })
+    caches.match(req)
+      .then((cached) => cached || (isNav ? caches.match('./index.html') : undefined))
+      .then((cached) => {
+        const networkFetch = fetch(req)
+          .then((res) => {
+            if (res && res.ok) {
+              const copy1 = res.clone();
+              const copy2 = isNav ? res.clone() : null;
+              caches.open(CACHE_NAME).then((cache) => {
+                cache.put(req, copy1);
+                if (copy2) cache.put('./index.html', copy2);
+              });
+              return res;
+            }
+            return cached || res;
+          })
+          .catch(() => cached || (isNav ? caches.match('./index.html') : undefined));
+
+        if (cached) {
+          event.waitUntil(networkFetch);
+          return cached;
+        }
+        return networkFetch;
+      })
   );
 });
